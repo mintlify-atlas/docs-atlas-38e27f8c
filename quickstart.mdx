@@ -1,80 +1,206 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quickstart
+description: Get from zero to your first automated osu! tournament match in minutes
 ---
 
-## Get started in three steps
+This guide will walk you through setting up SS-IMS and running your first automated match. You'll go from initial installation to a fully functioning automated qualifier lobby.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+Before you begin, ensure you have:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
+- .NET 9.0 SDK installed
+- PostgreSQL 13+ server running
+- A Discord bot token ([create one here](https://discord.com/developers/applications))
+- A Discord server for your tournament
+- An osu! account with IRC password for the bot
+
+## Steps
+
+<Steps>
+  <Step title="Clone the repository">
+    Clone the SS-IMS repository to your local machine:
     
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
+    ```bash
+    git clone https://github.com/ssconexion/ss-integrated-management-server.git
+    cd ss-integrated-management-server/ss.Integrated.Management.Server
+    ```
+  </Step>
+
+  <Step title="Configure environment variables">
+    Create a `.env` file in the project directory using the example template:
     
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
+    ```bash
+    cp .env.example .env
+    ```
     
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    Edit the `.env` file with your configuration:
+    
+    ```bash
+    DISCORD_BOT_TOKEN=your_discord_bot_token_here
+    DISCORD_MATCHES_CHANNEL_ID=1234567890
+    DISCORD_REFEREE_ROLE_ID=1234567890
+    DISCORD_ADMIN_ROLE_ID=1234567890
+    DISCORD_GUILD_ID=1234567890
+    
+    POSTGRESQL_CONNECTION_STRING=Host=localhost;Database=ss_ims;Username=postgres;Password=yourpassword
+    
+    LANGUAGE=en
+    ```
+    
+    <Note>
+      **Finding Discord IDs**: Enable Developer Mode in Discord (User Settings → Advanced → Developer Mode), then right-click on channels/roles/servers and select "Copy ID".
+    </Note>
+  </Step>
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+  <Step title="Set up the database">
+    Apply the database schema to your PostgreSQL instance:
+    
+    1. Download the schema file from [this gist](https://gist.github.com/Angarn/ddd9cf693aaeeb9407cc46b750fce3e5)
+    2. Apply it to your database:
+    
+    ```bash
+    psql -U postgres -d ss_ims -f schema.sql
+    ```
+    
+    <Note>
+      You can use tools like Adminer or pgAdmin for easier database management and data entry.
+    </Note>
+  </Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Install dependencies and run">
+    Restore NuGet packages and start the server:
+    
+    ```bash
+    dotnet restore
+    dotnet run
+    ```
+    
+    You should see:
+    ```
+    hola server de jd
+    ```
+    
+    The Discord bot will now be online in your server.
+  </Step>
 
-### Step 3: Go live
+  <Step title="Link a referee account">
+    In your Discord server, use the `/linkirc` command to link the bot's osu! account:
+    
+    ```
+    /linkirc nombre:BotName osuId:1234567 ircPass:your_irc_password
+    ```
+    
+    <Warning>
+      Never share your IRC password publicly. Get it from [https://osu.ppy.sh/p/irc](https://osu.ppy.sh/p/irc)
+    </Warning>
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Create your first qualifier room">
+    Schedule a qualifier lobby using the Discord command:
+    
+    ```
+    /createqualifierslobby roomId:1 date:05/03 hour:18:00 roundId:1
+    ```
+    
+    This creates a qualifier room scheduled for March 5th at 6:00 PM.
+  </Step>
+
+  <Step title="Start the automated match">
+    When it's time to run the qualifier lobby:
+    
+    1. Use `/startref` to initialize the match:
+       ```
+       /startref match-id:Q1 referee:YourName match-type:qualifiers
+       ```
+    
+    2. A Discord thread will be created with IRC join instructions
+    
+    3. In the match chat (Discord thread or IRC), invite players:
+       ```
+       >invite
+       ```
+    
+    4. Once all players are ready, start automation:
+       ```
+       >start
+       ```
+    
+    The bot will now automatically cycle through all qualifier maps!
+  </Step>
+
+  <Step title="Monitor and end the match">
+    All match events are logged to the Discord thread in real-time. You can:
+    
+    - Monitor match progress in Discord
+    - Use `!panic` if you need to pause automation
+    - Use `>panic_over` to resume after resolving issues
+    
+    When the match completes, end the referee session:
+    ```
+    /endref match-id:Q1
+    ```
+    
+    This saves all match data to the database and archives the Discord thread.
+  </Step>
+</Steps>
+
+## What just happened?
+
+You've successfully:
+
+1. ✅ Configured SS-IMS with Discord and PostgreSQL
+2. ✅ Set up a referee account with IRC access
+3. ✅ Created and scheduled a qualifier lobby
+4. ✅ Run a fully automated qualifier match
+5. ✅ Saved all match data to your database
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Discord commands" icon="terminal" href="/commands/referee-commands">
+    Explore all available Discord slash commands
+  </Card>
+  
+  <Card title="Qualifiers automation" icon="robot" href="/matches/qualifiers">
+    Deep dive into qualifier automation features
+  </Card>
+  
+  <Card title="Elimination matches" icon="trophy" href="/matches/elimination-stage">
+    Learn about head-to-head match automation
+  </Card>
+  
+  <Card title="Database schema" icon="database" href="/concepts/database-schema">
+    Understand the tournament data structure
+  </Card>
 </CardGroup>
 
+## Troubleshooting
+
+### Bot doesn't connect to Discord
+
+- Verify your `DISCORD_BOT_TOKEN` is correct
+- Ensure the bot has proper permissions in your server
+- Check that you've invited the bot with the applications.commands scope
+
+### IRC connection fails
+
+- Verify your IRC password at [https://osu.ppy.sh/p/irc](https://osu.ppy.sh/p/irc)
+- Ensure your osu! account is not logged into IRC elsewhere
+- Check that the osu! account has appropriate permissions
+
+### Database connection errors
+
+- Verify PostgreSQL is running: `sudo systemctl status postgresql`
+- Check your connection string in `.env`
+- Ensure the database exists: `psql -l`
+
+### Match won't start
+
+- Confirm you've applied the database schema
+- Check that the match exists in the database
+- Verify the referee role ID matches your Discord server
+
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  For more help, open an issue on [GitHub](https://github.com/ssconexion/ss-integrated-management-server/issues).
 </Note>

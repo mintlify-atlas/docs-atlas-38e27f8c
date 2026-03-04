@@ -1,0 +1,209 @@
+---
+title: Environment Setup
+description: Configure environment variables for SS-IMS deployment
+---
+
+## Overview
+
+The SS Integrated Management Server requires several environment variables to connect to Discord, PostgreSQL, and configure system behavior. All configuration is done through a `.env` file in the application root directory.
+
+## Environment Variables
+
+### Discord Configuration
+
+The following Discord-related variables are required for the bot to function:
+
+#### DISCORD_BOT_TOKEN
+
+<ParamField path="DISCORD_BOT_TOKEN" type="string" required>
+  The authentication token for your Discord bot application.
+</ParamField>
+
+**How to obtain:**
+
+<Steps>
+  <Step title="Create Discord Application">
+    Navigate to the [Discord Developer Portal](https://discord.com/developers/applications) and click "New Application".
+  </Step>
+  
+  <Step title="Create Bot User">
+    Go to the "Bot" section in the left sidebar and click "Add Bot".
+  </Step>
+  
+  <Step title="Copy Token">
+    Under the bot's username, click "Reset Token" and copy the generated token.
+    
+    <Warning>
+      Never share your bot token publicly. Treat it like a password. If exposed, regenerate it immediately from the Discord Developer Portal.
+    </Warning>
+  </Step>
+  
+  <Step title="Enable Intents">
+    Enable the following Privileged Gateway Intents:
+    - Server Members Intent
+    - Message Content Intent
+  </Step>
+</Steps>
+
+#### DISCORD_GUILD_ID
+
+<ParamField path="DISCORD_GUILD_ID" type="string" required>
+  The ID of the Discord server (guild) where your tournament is taking place.
+</ParamField>
+
+**How to obtain:**
+
+<Steps>
+  <Step title="Enable Developer Mode">
+    In Discord, go to User Settings > App Settings > Advanced and enable "Developer Mode".
+  </Step>
+  
+  <Step title="Copy Server ID">
+    Right-click on your server icon in the server list and select "Copy Server ID".
+  </Step>
+</Steps>
+
+#### DISCORD_MATCHES_CHANNEL_ID
+
+<ParamField path="DISCORD_MATCHES_CHANNEL_ID" type="string" required>
+  The ID of the Discord channel where match threads will be created for live match logs and communication.
+</ParamField>
+
+**How to obtain:**
+
+With Developer Mode enabled, right-click the channel name and select "Copy Channel ID".
+
+#### DISCORD_REFEREE_ROLE_ID
+
+<ParamField path="DISCORD_REFEREE_ROLE_ID" type="string" required>
+  The ID of the Discord role assigned to tournament referees. This role will be pinged during `!panic` events and grants access to referee commands.
+</ParamField>
+
+**How to obtain:**
+
+<Steps>
+  <Step title="Access Server Settings">
+    Right-click your server icon and select "Server Settings" > "Roles".
+  </Step>
+  
+  <Step title="Copy Role ID">
+    Right-click the referee role and select "Copy Role ID".
+  </Step>
+</Steps>
+
+#### DISCORD_ADMIN_ROLE_ID
+
+<ParamField path="DISCORD_ADMIN_ROLE_ID" type="string" required>
+  The ID of the Discord role assigned to tournament administrators. This role has access to privileged commands like `/stats`.
+</ParamField>
+
+Obtain this the same way as `DISCORD_REFEREE_ROLE_ID`.
+
+### Database Configuration
+
+#### POSTGRESQL_CONNECTION_STRING
+
+<ParamField path="POSTGRESQL_CONNECTION_STRING" type="string" required>
+  The connection string for your PostgreSQL database (v13+).
+</ParamField>
+
+**Format:**
+
+```
+Host=<hostname>;Database=<database_name>;Username=<username>;Password=<password>;Port=<port>
+```
+
+**Examples:**
+
+<CodeGroup>
+
+```bash Local Development
+POSTGRESQL_CONNECTION_STRING=Host=localhost;Database=ss26db;Username=ss;Password=ss;Port=5432
+```
+
+```bash Production
+POSTGRESQL_CONNECTION_STRING=Host=db.example.com;Database=ss_ims_prod;Username=ss_user;Password=secure_password_here;Port=5432
+```
+
+```bash Docker Compose
+POSTGRESQL_CONNECTION_STRING=Host=postgres;Database=ss_ims;Username=ss;Password=ss;Port=5432
+```
+
+</CodeGroup>
+
+<Warning>
+  Ensure your PostgreSQL server is running and accessible from the application host. The database must already exist before starting the application.
+</Warning>
+
+### Localization Configuration
+
+#### LANGUAGE
+
+<ParamField path="LANGUAGE" type="string" default="en">
+  Sets the language used during automated matches and system messages.
+</ParamField>
+
+**Supported values:**
+- `en` - English
+- `es` - Spanish (Español)
+
+## Creating the .env File
+
+<Steps>
+  <Step title="Copy the example file">
+    From the application root directory:
+    
+    ```bash
+    cp .env.example .env
+    ```
+  </Step>
+  
+  <Step title="Edit the .env file">
+    Open `.env` in your preferred text editor and fill in all required values:
+    
+    ```bash .env
+    DISCORD_BOT_TOKEN=MTIzNDU2Nzg5MDEyMzQ1Njc4OQ.GhIjKl.MnOpQrStUvWxYzAbCdEfGhIjKlMnOpQrStUv
+    DISCORD_MATCHES_CHANNEL_ID=1234567890123456789
+    DISCORD_REFEREE_ROLE_ID=1234567890123456789
+    DISCORD_ADMIN_ROLE_ID=1234567890123456789
+    DISCORD_GUILD_ID=1234567890123456789
+    
+    POSTGRESQL_CONNECTION_STRING=Host=localhost;Database=ss26db;Username=ss;Password=ss;Port=5432
+    
+    LANGUAGE=en
+    ```
+  </Step>
+  
+  <Step title="Verify configuration">
+    Ensure all Discord IDs are numeric strings (18-20 digits) and the PostgreSQL connection string is valid.
+  </Step>
+</Steps>
+
+## Security Best Practices
+
+<Warning>
+  - Never commit `.env` files to version control
+  - Use strong, unique passwords for PostgreSQL
+  - Regenerate Discord bot tokens if exposed
+  - Restrict database access to the application server only
+  - Use environment-specific `.env` files (`.env.development`, `.env.production`)
+</Warning>
+
+## Verification
+
+After configuring your environment variables, test the configuration:
+
+```bash
+dotnet run
+```
+
+The application should:
+1. Connect to PostgreSQL without errors
+2. Display "Logged in as [BotName]#[Discriminator]" in the console
+3. Show the bot as online in your Discord server
+
+If you encounter connection errors, verify:
+- All IDs are correct and properly copied
+- The bot has been invited to your server with appropriate permissions
+- PostgreSQL is running and accessible
+- The database specified in the connection string exists

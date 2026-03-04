@@ -1,0 +1,582 @@
+---
+title: 'Database Schema'
+description: 'Complete entity relationship diagram and data model documentation for the tournament management system'
+---
+
+## Overview
+
+The database uses **PostgreSQL** with **Entity Framework Core** as the ORM. All models are defined in Database/Models.cs:85 and inherit from a central `Models` class container.
+
+The schema is designed around two primary match types:
+- **Elimination Matches**: Head-to-head battles with pick/ban phases
+- **Qualifier Lobbies**: Multi-player linear mappool progression
+
+## Entity Relationship Diagram
+
+The system implements the following database structure:
+
+```
+┌─────────────────┐         ┌──────────────┐
+│   MatchRoom     │────────▶│    Round     │
+│  (Elimination)  │         │   (Rules)    │
+└─────────────────┘         └──────────────┘
+        │                            ▲
+        │ Red Team                   │
+        ├───────────────┐            │
+        │ Blue Team     │            │
+        │               ▼            │
+        │          ┌─────────┐       │
+        │          │  User   │       │
+        │          └─────────┘       │
+        │               │            │
+        │               │ 1:1        │
+        │               ▼            │
+        │          ┌──────────┐      │
+        │          │ OsuUser  │      │
+        │          └──────────┘      │
+        │                            │
+        │ Managed By                 │
+        ▼                            │
+   ┌─────────────┐                  │
+   │ RefereeInfo │                  │
+   └─────────────┘                  │
+        ▲                            │
+        │                            │
+        │ Managed By                 │
+        │                            │
+┌──────────────────┐                │
+│ QualifierRoom    │────────────────┘
+│  (Qualifiers)    │
+└──────────────────┘
+        │
+        │ Requested By
+        ▼
+   ┌─────────┐
+   │  User   │
+   └─────────┘
+        ▲
+        │ Is A
+        │
+   ┌─────────┐
+   │ Player  │
+   └─────────┘
+
+┌──────────────┐
+│ ScoreResults │
+└──────────────┘
+        │ Player
+        ▼
+   ┌─────────┐
+   │  User   │
+   └─────────┘
+```
+
+<Note>
+The original source code includes a detailed GraphViz DOT diagram at Database/Models.cs:11-83 with color-coded relationships.
+</Note>
+
+## Core Entities
+
+### MatchRoom
+
+**Table**: `match_rooms`  
+**Purpose**: Represents a scheduled elimination match between two teams
+
+<ParamField path="Id" type="string" required>
+  Unique match identifier (e.g., "A1", "C2")
+</ParamField>
+
+<ParamField path="RoundId" type="int" required>
+  Foreign key to the Round that defines rules and mappool
+</ParamField>
+
+<ParamField path="TeamRedId" type="int" required>
+  Foreign key to User representing Team Red
+</ParamField>
+
+<ParamField path="TeamBlueId" type="int" required>
+  Foreign key to User representing Team Blue
+</ParamField>
+
+<ParamField path="RefereeId" type="int?">
+  Optional foreign key to assigned RefereeInfo
+</ParamField>
+
+<ParamField path="StartTime" type="DateTime?">
+  Scheduled match start time (UTC)
+</ParamField>
+
+<ParamField path="EndTime" type="DateTime?">
+  Actual match completion time (UTC)
+</ParamField>
+
+<ParamField path="BannedMaps" type="List<RoundChoice>">
+  JSON-stored list of maps banned during pick/ban phase
+</ParamField>
+
+<ParamField path="PickedMaps" type="List<RoundChoice>">
+  JSON-stored list of maps picked during the match
+</ParamField>
+
+<ParamField path="MpLinkId" type="int?">
+  Bancho match history ID (e.g., https://osu.ppy.sh/community/matches/{MpLinkId})
+</ParamField>
+
+#### Relationships
+
+```csharp
+[ForeignKey("RoundId")]
+public virtual Round Round { get; set; }
+
+[ForeignKey("TeamRedId")]
+public virtual User TeamRed { get; set; }
+
+[ForeignKey("TeamBlueId")]
+public virtual User TeamBlue { get; set; }
+
+[ForeignKey("RefereeId")]
+public virtual RefereeInfo Referee { get; set; }
+```
+
+<Accordion title="Example Data">
+```json
+{
+  "Id": "A1",
+  "RoundId": 3,
+  "TeamRedId": 42,
+  "TeamBlueId": 87,
+  "RefereeId": 5,
+  "StartTime": "2026-03-05T18:00:00Z",
+  "BannedMaps": [
+    {"Slot": "HD2", "TeamColor": "TeamRed"},
+    {"Slot": "DT1", "TeamColor": "TeamBlue"}
+  ],
+  "PickedMaps": [
+    {"Slot": "NM1", "TeamColor": "TeamRed", "Winner": "TeamRed"},
+    {"Slot": "HD1", "TeamColor": "TeamBlue", "Winner": "TeamBlue"}
+  ],
+  "MpLinkId": 116234567
+}
+```
+</Accordion>
+
+---
+
+### QualifierRoom
+
+**Table**: `qualifier_rooms`  
+**Purpose**: Represents a qualifier lobby where multiple players compete through a fixed mappool
+
+<ParamField path="Id" type="string" required>
+  Unique lobby identifier
+</ParamField>
+
+<ParamField path="RoundId" type="int" required>
+  Foreign key to Round defining the qualifier mappool
+</ParamField>
+
+<ParamField path="StartTime" type="DateTime" required>
+  Scheduled lobby start time (UTC)
+</ParamField>
+
+<ParamField path="RefereeId" type="int?">
+  Optional assigned referee
+</ParamField>
+
+<ParamField path="RequestedBy" type="int?">
+  User who requested this specific time slot
+</ParamField>
+
+<ParamField path="Approved" type="bool?">
+  Whether the lobby request has been approved by staff
+</ParamField>
+
+<ParamField path="MpLinkId" type="int?">
+  Bancho match history ID
+</ParamField>
+
+#### Relationships
+
+```csharp
+[ForeignKey("RefereeId")]
+public virtual RefereeInfo Referee { get; set; }
+
+[ForeignKey("RoundId")]
+public virtual Round Round { get; set; }
+
+[ForeignKey("RequestedBy")]
+public virtual User RequestUser { get; set; }
+```
+
+---
+
+### Round
+
+**Table**: `rounds`  
+**Purpose**: Defines tournament stage rules, mappool, and match format
+
+<ParamField path="Id" type="int" required>
+  Unique round identifier
+</ParamField>
+
+<ParamField path="DisplayName" type="string" required>
+  Human-readable name (e.g., "Round of 16", "Qualifiers")
+</ParamField>
+
+<ParamField path="BanRounds" type="int" required>
+  Number of bans allowed per team (0 for qualifiers)
+</ParamField>
+
+<ParamField path="Mode" type="BansType" required>
+  Ban strategy: `SpanishShowdown` or `Other`
+</ParamField>
+
+<ParamField path="BestOf" type="int" required>
+  Maximum number of maps (e.g., 7 for Bo7, 13 for Bo13)
+</ParamField>
+
+<ParamField path="MapPool" type="List<RoundBeatmap>" required>
+  JSON-stored list of beatmaps with slots (e.g., NM1, HD2, DT3)
+</ParamField>
+
+#### Mappool Structure
+
+```csharp
+public class RoundBeatmap
+{
+    public int BeatmapID { get; set; }  // osu! beatmap ID
+    public string Slot { get; set; }     // "NM1", "HD2", "DT1", "TB1"
+}
+```
+
+<Accordion title="Example Round Configuration">
+```json
+{
+  "Id": 3,
+  "DisplayName": "Round of 16",
+  "BanRounds": 2,
+  "Mode": "SpanishShowdown",
+  "BestOf": 11,
+  "MapPool": [
+    {"BeatmapID": 3948643, "Slot": "NM1"},
+    {"BeatmapID": 4127321, "Slot": "NM2"},
+    {"BeatmapID": 3892456, "Slot": "HD1"},
+    {"BeatmapID": 4098234, "Slot": "DT1"},
+    {"BeatmapID": 4156789, "Slot": "TB1"}
+  ]
+}
+```
+</Accordion>
+
+---
+
+### User
+
+**Table**: `users`  
+**Purpose**: Links osu! identity to Discord account and serves as base for players/teams
+
+<ParamField path="Id" type="int" required>
+  Auto-incrementing primary key
+</ParamField>
+
+<ParamField path="OsuID" type="int" required>
+  osu! user ID (unique)
+</ParamField>
+
+<ParamField path="DiscordID" type="string">
+  Discord user snowflake ID
+</ParamField>
+
+#### Virtual Properties
+
+```csharp
+[ForeignKey("OsuID")]
+public virtual OsuUser OsuData { get; set; }
+
+[NotMapped]
+public string DisplayName => OsuData.Username ?? "Desconocido";
+```
+
+<Note>
+The `DisplayName` property is computed from the related `OsuUser` and not stored in the database.
+</Note>
+
+---
+
+### OsuUser
+
+**Table**: `osu_user`  
+**Purpose**: Stores cached osu! profile data
+
+<ParamField path="Id" type="int" required>
+  osu! user ID (matches User.OsuID)
+</ParamField>
+
+<ParamField path="Username" type="string" required>
+  Current osu! username
+</ParamField>
+
+<ParamField path="GlobalRank" type="int" required>
+  Global performance ranking
+</ParamField>
+
+<ParamField path="CountryRank" type="int" required>
+  Country-specific ranking
+</ParamField>
+
+<Warning>
+This table should be periodically updated from the osu! API to reflect username changes and rank updates.
+</Warning>
+
+---
+
+### Player
+
+**Table**: `players`  
+**Purpose**: Extends User with tournament registration data
+
+<ParamField path="Id" type="int" required>
+  Auto-incrementing primary key
+</ParamField>
+
+<ParamField path="UserId" type="int" required>
+  Foreign key to User
+</ParamField>
+
+<ParamField path="RegisteredAt" type="DateTime" required>
+  Registration timestamp
+</ParamField>
+
+<ParamField path="Availability" type="string" required>
+  Serialized availability schedule (format varies)
+</ParamField>
+
+<ParamField path="QualifierRoomId" type="string?">
+  Optional foreign key to assigned QualifierRoom
+</ParamField>
+
+#### Relationships
+
+```csharp
+[ForeignKey("UserId")]
+public virtual User User { get; set; }
+
+[ForeignKey("QualifierRoomId")]
+public virtual QualifierRoom? QualifierRoom { get; set; }
+```
+
+---
+
+### RefereeInfo
+
+**Table**: `referees`  
+**Purpose**: Stores referee authentication credentials and identity
+
+<ParamField path="Id" type="int" required>
+  Auto-incrementing primary key
+</ParamField>
+
+<ParamField path="DisplayName" type="string" required>
+  osu! username used for IRC authentication
+</ParamField>
+
+<ParamField path="DiscordID" type="ulong" required>
+  Discord user snowflake ID
+</ParamField>
+
+<ParamField path="OsuID" type="int" required>
+  osu! user ID
+</ParamField>
+
+<ParamField path="IRC" type="string" required>
+  IRC password for Bancho authentication
+</ParamField>
+
+<Warning>
+**Security Critical**: The `IRC` field contains sensitive authentication tokens. Ensure database encryption and restricted access.
+</Warning>
+
+---
+
+### ScoreResults
+
+**Table**: `score_results` (inferred, no explicit [Table] attribute)  
+**Purpose**: Individual score entries from completed maps
+
+<ParamField path="Id" type="int" required>
+  Auto-incrementing primary key
+</ParamField>
+
+<ParamField path="RoundId" type="int" required>
+  Foreign key to Round
+</ParamField>
+
+<ParamField path="UserId" type="int" required>
+  Foreign key to User (player/team)
+</ParamField>
+
+<ParamField path="Slot" type="string" required>
+  Map slot identifier (e.g., "NM1", "HD2")
+</ParamField>
+
+<ParamField path="Score" type="int" required>
+  Final score value
+</ParamField>
+
+<ParamField path="Accuracy" type="float" required>
+  Accuracy percentage (0-100)
+</ParamField>
+
+<ParamField path="MaxCombo" type="int" required>
+  Highest combo achieved
+</ParamField>
+
+<ParamField path="Grade" type="string" required>
+  Performance grade (SS, S, A, B, C, D)
+</ParamField>
+
+#### Relationships
+
+```csharp
+[ForeignKey("UserId")]
+public User Team { get; set; }
+
+[ForeignKey("RoundId")]
+public Round Round { get; set; }
+```
+
+---
+
+## Enumerations
+
+### TeamColor
+
+**Location**: Database/Models.cs:92  
+**Purpose**: Indicates team/action ownership in elimination matches
+
+```csharp
+public enum TeamColor
+{
+    TeamBlue,
+    TeamRed,
+    None  // Use only for initialization or neutral states
+}
+```
+
+### BansType
+
+**Location**: Database/Models.cs:103  
+**Purpose**: Defines ban phase strategy
+
+```csharp
+public enum BansType
+{
+    SpanishShowdown = 0,  // Standard snake draft or fixed order
+    Other = 1
+}
+```
+
+### MatchType
+
+**Location**: Database/Models.cs:113  
+**Purpose**: Differentiates between tournament modes
+
+```csharp
+public enum MatchType
+{
+    EliminationStage = 0,
+    QualifiersStage = 1
+}
+```
+
+---
+
+## Supporting Data Structures
+
+### RoundChoice
+
+**Purpose**: Records pick/ban decisions with ownership and outcomes
+
+```csharp
+public class RoundChoice
+{
+    public string Slot { get; set; }         // "NM1", "HD2", etc.
+    public TeamColor TeamColor { get; set; }  // Who picked/banned
+    public TeamColor? Winner { get; set; }    // Who won the map (null if banned)
+}
+```
+
+**Used In**:
+- `MatchRoom.BannedMaps`
+- `MatchRoom.PickedMaps`
+
+---
+
+## JSON Column Storage
+
+Entity Framework Core automatically serializes these properties to JSON:
+
+<CodeGroup>
+```json BannedMaps Example
+[
+  {"Slot": "HD2", "TeamColor": "TeamRed", "Winner": null},
+  {"Slot": "DT1", "TeamColor": "TeamBlue", "Winner": null}
+]
+```
+
+```json PickedMaps Example
+[
+  {"Slot": "NM1", "TeamColor": "TeamRed", "Winner": "TeamRed"},
+  {"Slot": "HD1", "TeamColor": "TeamBlue", "Winner": "TeamBlue"},
+  {"Slot": "TB1", "TeamColor": "None", "Winner": "TeamRed"}
+]
+```
+
+```json MapPool Example
+[
+  {"BeatmapID": 3948643, "Slot": "NM1"},
+  {"BeatmapID": 4127321, "Slot": "NM2"},
+  {"BeatmapID": 3892456, "Slot": "HD1"},
+  {"BeatmapID": 4098234, "Slot": "DT1"},
+  {"BeatmapID": 4156789, "Slot": "TB1"}
+]
+```
+</CodeGroup>
+
+<Tip>
+JSON columns provide flexibility for variable-length data like mappools without requiring separate junction tables.
+</Tip>
+
+---
+
+## Database Context
+
+The application uses `ModelsContext` (Database/ModelsContext.cs) to interact with the database. Example usage from the codebase:
+
+```csharp
+await using (var db = new ModelsContext())
+{
+    currentMatch = await db.MatchRooms.FirstAsync(m => m.Id == matchId);
+    currentMatch.Referee = await db.Referees.FirstAsync(r => r.DisplayName == refDisplayName);
+    currentMatch.TeamRed = await db.Users.FirstAsync(u => u.Id == currentMatch.TeamRedId);
+    currentMatch.TeamBlue = await db.Users.FirstAsync(u => u.Id == currentMatch.TeamBlueId);
+    currentMatch.Round = await db.Rounds.FirstAsync(r => r.Id == currentMatch.RoundId);
+}
+```
+
+<Note>
+The `await using` pattern ensures proper disposal and connection pooling for PostgreSQL connections.
+</Note>
+
+---
+
+## Related Documentation
+
+<CardGroup cols={2}>
+  <Card title="Architecture" icon="sitemap" href="/concepts/architecture">
+    See how these entities fit into the overall system design
+  </Card>
+  <Card title="Automation Overview" icon="robot" href="/concepts/automation-overview">
+    Learn how AutoRef interacts with match data
+  </Card>
+</CardGroup>

@@ -1,0 +1,251 @@
+---
+title: 'System Architecture'
+description: 'Understand how the SS Integrated Management Server components work together to automate tournament management'
+---
+
+## Overview
+
+The SS Integrated Management Server is a distributed system that bridges Discord, osu! Bancho IRC, and a PostgreSQL database to provide automated tournament management. The system orchestrates match automation, scheduling, and real-time communication between multiple platforms.
+
+## Core Components
+
+The system is built on four primary architectural pillars:
+
+### Discord Manager
+
+The **DiscordManager** (Discord/DiscordManager.cs:15) serves as the central orchestrator that:
+
+- Manages the Discord bot lifecycle and slash command registration
+- Creates and manages per-match Discord threads for communication
+- Bridges messages between Discord and Bancho IRC lobbies
+- Spawns and tracks AutoRef instances for active matches
+- Maintains concurrent dictionaries of active channels and matches
+
+```csharp
+// Active match tracking
+private ConcurrentDictionary<string, ulong> activeChannels = new();
+private ConcurrentDictionary<string, IAutoRef> activeMatches = new();
+```
+
+<Note>
+Each match gets its own dedicated Discord thread and AutoRef worker instance, ensuring isolation and independent state management.
+</Note>
+
+### AutoRef System
+
+The **AutoRef** automation engine implements the `IAutoRef` interface and comes in two flavors:
+
+<CardGroup cols={2}>
+  <Card title="Qualifier AutoRef" icon="list-check">
+    Manages linear mappool progression with automatic map loading and timer management
+  </Card>
+  <Card title="Elimination AutoRef" icon="trophy">
+    Handles complex pick/ban phases, timeouts, and match point detection
+  </Card>
+</CardGroup>
+
+Both AutoRef types:
+- Connect to Bancho IRC using referee credentials
+- Parse BanchoBot messages to drive state machines
+- Execute commands automatically (`!mp map`, `!mp start`, etc.)
+- Relay all lobby activity to Discord threads
+- Persist match state to the database
+
+### Database Layer
+
+Built on **Entity Framework Core** with PostgreSQL, the database stores:
+
+- Match schedules and configurations (`MatchRoom`, `QualifierRoom`)
+- Tournament rounds with mappools and rules (`Round`)
+- User and player registration data (`User`, `OsuUser`, `Player`)
+- Referee credentials for IRC authentication (`RefereeInfo`)
+- Match results and score history (`ScoreResults`)
+
+See [Database Schema](/concepts/database-schema) for complete entity relationship details.
+
+### Bancho IRC Client
+
+The system uses **BanchoSharp** to communicate with osu! servers:
+
+- Authenticates referees via IRC credentials
+- Creates tournament lobbies with `MakeTournamentLobbyAsync`
+- Sends multiplayer commands to control match flow
+- Listens for BanchoBot events to detect state changes
+- Parses score results from match completion messages
+
+## Technology Stack
+
+<AccordionGroup>
+  <Accordion title="Runtime & Framework">
+    - **.NET 9**: Modern C# runtime with performance optimizations
+    - **Async/Await**: Fully asynchronous I/O for concurrent match handling
+  </Accordion>
+  
+  <Accordion title="Discord Integration">
+    - **Discord.Net**: Discord API wrapper with interaction service
+    - **Slash Commands**: Modern Discord command registration
+    - **Thread Management**: Per-match isolated communication channels
+  </Accordion>
+  
+  <Accordion title="osu! Integration">
+    - **BanchoSharp**: IRC client library for osu! Bancho
+    - **Tournament Lobby API**: `!mp` command automation
+    - **Score Parsing**: Regex-based result extraction
+  </Accordion>
+  
+  <Accordion title="Data Persistence">
+    - **PostgreSQL**: Relational database for tournament data
+    - **Entity Framework Core**: ORM with LINQ query support
+    - **JSON Columns**: Flexible storage for picks, bans, and mappools
+  </Accordion>
+</AccordionGroup>
+
+## Data Flow for Matches
+
+Here's how a typical match flows through the system:
+
+```mermaid
+sequenceDiagram
+    participant Ref as Referee (Discord)
+    participant DM as DiscordManager
+    participant AR as AutoRef
+    participant IRC as Bancho IRC
+    participant DB as Database
+
+    Ref->>DM: /ref start [match_id]
+    DM->>DB: Load match configuration
+    DB-->>DM: Match data + teams + mappool
+    DM->>AR: CreateMatchEnvironment()
+    DM->>DM: Create Discord thread
+    AR->>IRC: Connect with referee credentials
+    IRC-->>AR: Authenticated
+    AR->>IRC: Create tournament lobby
+    IRC-->>AR: Lobby created (#mp_12345)
+    AR->>DM: Lobby ready
+    DM->>Ref: Match initialized in thread
+    
+    Note over AR,IRC: Match automation begins
+    
+    Ref->>DM: >start (in thread)
+    DM->>AR: Relay command to IRC
+    AR->>AR: State machine → BanPhaseStart
+    AR->>IRC: Request bans from teams
+    IRC-->>AR: Team picks received
+    AR->>IRC: !mp map [beatmap_id]
+    AR->>IRC: !mp start
+    IRC-->>AR: Match finished
+    AR->>AR: Process scores
+    AR->>DM: Send results to Discord
+    
+    Note over AR,DB: Match completes
+    
+    AR->>DB: Save picks, bans, mp_link_id
+    AR->>IRC: !mp close
+    DM->>DM: Archive thread
+```
+
+### Key Flow Stages
+
+1. **Initialization**: Referee triggers match start via Discord slash command
+2. **Environment Setup**: DiscordManager loads DB config and spawns AutoRef worker
+3. **IRC Connection**: AutoRef authenticates and creates tournament lobby
+4. **Automation Loop**: State machine responds to BanchoBot events and team input
+5. **Score Processing**: Results are parsed from IRC and relayed to Discord
+6. **Persistence**: Final match state is saved to database on closure
+
+<Warning>
+The AutoRef runs **asynchronously** in the background. Discord messages are bridged through callbacks, not direct returns.
+</Warning>
+
+## Communication Patterns
+
+### Discord → IRC Bridge
+
+Messages sent in a match's Discord thread are forwarded to the Bancho lobby:
+
+```csharp
+// DiscordManager.cs:188
+private async Task HandleMessageAsync(SocketMessage message)
+{
+    var msgToIRC = message.Content;
+    bool isCommand = msgToIRC.StartsWith("!");
+    bool interaction = msgToIRC.StartsWith(">");
+    
+    if (!isCommand && !interaction) 
+        msgToIRC = $"[DISCORD | {message.Author.Username}] {message.Content}";
+    
+    var key = activeChannels.FirstOrDefault(m => m.Value == channelid).Key;
+    await activeMatches.GetValueOrDefault(key)!.SendMessageFromDiscord(msgToIRC);
+}
+```
+
+### IRC → Discord Bridge
+
+All lobby activity is streamed to Discord in real-time:
+
+```csharp
+// DiscordManager.cs:222
+private void HandleMatchIRCMessage(string matchId, string messageContent)
+{
+    if (activeChannels.TryGetValue(matchId, out ulong channelId))
+    {
+        if (client.GetChannel(channelId) is IMessageChannel channel)
+        {
+            await channel.SendMessageAsync($"{messageContent}");
+        }
+    }
+}
+```
+
+## Concurrency Model
+
+The system handles multiple simultaneous matches using:
+
+- **ConcurrentDictionary**: Thread-safe storage for active matches
+- **Independent AutoRef Workers**: Each match runs in its own async context
+- **Per-Match IRC Connections**: Separate BanchoSharp clients per referee
+- **Fire-and-Forget Tasks**: Non-blocking message relay with `Task.Run`
+
+<Note>
+The server can manage dozens of concurrent matches without interference, as each AutoRef maintains isolated state.
+</Note>
+
+## Entry Point
+
+The application starts in Program.cs:16:
+
+```csharp
+public static async Task Main(string[] args)
+{
+    Env.Load();
+    CultureInfo.CurrentUICulture = new CultureInfo(
+        Environment.GetEnvironmentVariable("LANGUAGE") ?? "en"
+    );
+    
+    var services = new ServiceCollection();
+    services.AddSingleton(provider => new DiscordManager(
+        Environment.GetEnvironmentVariable("DISCORD_BOT_TOKEN") ?? string.Empty
+    ));
+    var serviceProvider = services.BuildServiceProvider();
+    
+    var manager = serviceProvider.GetRequiredService<DiscordManager>();
+    await manager.StartAsync();
+    
+    await Task.Delay(-1); // Run indefinitely
+}
+```
+
+<Tip>
+The server uses dependency injection for the DiscordManager singleton, which orchestrates all other subsystems.
+</Tip>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Database Schema" icon="database" href="/concepts/database-schema">
+    Explore entity relationships and data models
+  </Card>
+  <Card title="Automation Overview" icon="robot" href="/concepts/automation-overview">
+    Learn how state machines drive match automation
+  </Card>
+</CardGroup>

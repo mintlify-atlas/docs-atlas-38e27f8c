@@ -1,0 +1,115 @@
+---
+title: Introduction
+description: Learn about SS-IMS, an automated tournament management system designed to eliminate Google Sheets dependency in osu! tournaments
+---
+
+## What is SS-IMS?
+
+The **SS Integrated Management Server (SS-IMS)** is an automated tournament management system designed by **SSConexión** for the Spanish Showdown tournament series. It provides comprehensive automation for osu! tournament operations, from qualifier lobbies to elimination matches, with complete database-driven control over all tournament data.
+
+<Warning>
+  Currently not approved for official supported tournaments. Use at your own risk.
+</Warning>
+
+## The problem
+
+Modern osu! tournaments have relied heavily on Google Sheets for data management, but this approach has critical scalability issues:
+
+- **Data integrity problems** when multiple staff members edit simultaneously
+- **Limited automation capabilities** requiring manual updates
+- **Performance degradation** with large datasets
+- **No version control** or reliable audit trails
+- **Complex formulas** that break easily
+
+SS-IMS eliminates these issues by moving all tournament data to a PostgreSQL database with complete automation built on top.
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="Zero-Sheet dependency" icon="database">
+    All tournament data (players, teams, matches, maps) stored in PostgreSQL with complete control over data flows
+  </Card>
+  
+  <Card title="Qualifiers automation" icon="robot">
+    Fully autonomous lobby management including room creation, map cycling, and timer management
+  </Card>
+  
+  <Card title="Elimination automation" icon="diagram-project">
+    State-machine based logic handling pick/ban phases, best-of logic, tiebreaker enforcement, and win conditions
+  </Card>
+  
+  <Card title="Panic protocol" icon="circle-exclamation">
+    Built-in fail-safe mechanisms allowing referees to instantly override automation during disputes
+  </Card>
+  
+  <Card title="Discord integration" icon="discord">
+    Bi-directional communication for match control, live logs, and player notifications via Discord threads
+  </Card>
+  
+  <Card title="Redundant score importing" icon="file-import">
+    Multiple parsing methods including CSV imports and native osu! API integration
+  </Card>
+  
+  <Card title="Dynamic match management" icon="gears">
+    Complete bracket management through Discord commands and database admin tools
+  </Card>
+  
+  <Card title="Comprehensive testing" icon="flask">
+    Extensive test suite verifying all tournament match flows and automation logic
+  </Card>
+</CardGroup>
+
+## How it works
+
+SS-IMS bridges the gap between **Discord** (for coordination and logging) and **Bancho IRC** (for osu! lobby management):
+
+1. **Discord** serves as the entry point where tournament staff initialize matches, manage schedules, and monitor automation
+2. **BanchoSharp** handles IRC communication with osu! servers to control multiplayer lobbies
+3. **PostgreSQL** provides the central source of truth for all tournament data
+4. **State machines** drive the automation logic for both qualifier and elimination matches
+
+All match events are logged to dedicated Discord threads, providing complete transparency and audit trails.
+
+## Get started
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get from zero to your first automated match in minutes
+  </Card>
+  
+  <Card title="Installation" icon="download" href="/installation">
+    Detailed setup instructions for deploying SS-IMS
+  </Card>
+  
+  <Card title="Discord commands" icon="terminal" href="/commands/referee-commands">
+    Complete reference for all Discord slash commands
+  </Card>
+  
+  <Card title="Automation concepts" icon="book" href="/concepts/automation-overview">
+    Understand how the automation systems work
+  </Card>
+</CardGroup>
+
+## System architecture
+
+The system consists of several core components:
+
+- **Discord Manager**: Handles all Discord bot functionality, slash commands, and thread management
+- **AutoRef Qualifiers**: State machine for autonomous qualifier lobby automation
+- **AutoRef Elimination**: State machine for head-to-head match automation with pick/ban phases
+- **Database Layer**: Entity Framework Core with PostgreSQL for all data persistence
+- **IRC Bridge**: BanchoSharp integration for osu! Bancho communication
+
+## Use cases
+
+SS-IMS is ideal for:
+
+- Large-scale osu! tournaments requiring reliable automation
+- Tournament series needing consistent data management across multiple events
+- Organizers who want to eliminate Google Sheets dependency
+- Teams requiring comprehensive audit trails and match logs
+- Tournaments with complex scheduling needs and player availability coordination
+
+## Next steps
+
+Ready to get started? Check out the [quickstart guide](/quickstart) to run your first automated match, or dive into the [installation instructions](/installation) for a full deployment.

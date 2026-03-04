@@ -1,0 +1,158 @@
+---
+title: Database Models Overview
+description: Overview of all database entities and their relationships in the SS Integrated Management Server
+---
+
+The SS Integrated Management Server uses Entity Framework Core to manage tournament data. This section documents all database models, their properties, and relationships.
+
+## Database Schema
+
+The system is built around several core entities that model a tournament structure:
+
+### Entity Relationship Diagram
+
+```mermaid
+erDiagram
+    MatchRoom ||--|| Round : "governed by"
+    MatchRoom ||--o| RefereeInfo : "managed by"
+    MatchRoom ||--|| User : "Red Team"
+    MatchRoom ||--|| User : "Blue Team"
+    
+    QualifierRoom ||--|| Round : "governed by"
+    QualifierRoom ||--o| RefereeInfo : "managed by"
+    QualifierRoom ||--o| User : "requested by"
+    
+    User ||--|| OsuUser : "1:1"
+    Player ||--|| User : "is a"
+    Player ||--o| QualifierRoom : "assigned to"
+    
+    ScoreResults ||--|| User : "player"
+    ScoreResults ||--|| Round : "round"
+```
+
+## Database Models
+
+<CardGroup cols={2}>
+  <Card title="MatchRoom" icon="chess-board" href="/api/models/match-room">
+    Represents a scheduled match between two teams in the Elimination Stage
+  </Card>
+  
+  <Card title="QualifierRoom" icon="users" href="/api/models/qualifier-room">
+    Represents a lobby for the Qualifier Stage where multiple players compete
+  </Card>
+  
+  <Card title="Round" icon="trophy" href="/api/models/round">
+    Defines a tournament stage with its rules, map pool, and format
+  </Card>
+  
+  <Card title="User & Player" icon="user" href="/api/models/user-player">
+    User registration linking osu! identity to Discord, and player-specific data
+  </Card>
+  
+  <Card title="RefereeInfo" icon="flag" href="/api/models/referee">
+    Authentication and identity information for tournament referees
+  </Card>
+  
+  <Card title="ScoreResults" icon="chart-line" href="/api/models/scores">
+    Individual score entries parsed from match results
+  </Card>
+</CardGroup>
+
+## Entity Relationships Summary
+
+### Match Management
+- **MatchRoom** represents elimination stage matches between two teams
+- **QualifierRoom** represents qualifier stage lobbies for multiple players
+- Both reference a **Round** for rules and map pool
+- Both can be assigned a **RefereeInfo** for management
+
+### User System
+- **User** is the core identity linking Discord and osu! accounts
+- **OsuUser** stores cached osu! profile data (rank, username)
+- **Player** extends User with tournament-specific data (availability, qualifier assignment)
+
+### Score Tracking
+- **ScoreResults** stores individual player performance per map
+- Links to both **User** (player) and **Round** (tournament stage)
+
+## Common Patterns
+
+### Foreign Keys
+All relationships use Entity Framework navigation properties:
+```csharp
+[ForeignKey("RoundId")]
+public virtual Round Round { get; set; }
+```
+
+### JSON Storage
+Complex data structures are stored as JSON in database columns:
+- `MatchRoom.BannedMaps` and `PickedMaps` store pick/ban sequences
+- `Round.MapPool` stores the beatmap pool
+- `Player.Availability` stores time slot preferences
+
+### Match References
+Both match types store a reference to the Bancho match:
+- `MpLinkId`: The numerical ID from `https://osu.ppy.sh/community/matches/{MpLinkId}`
+
+## Database Tables
+
+| Model | Table Name | Primary Key | Description |
+|-------|-----------|-------------|-------------|
+| MatchRoom | `match_rooms` | `id` (string) | Elimination stage matches (e.g., "A1", "C2") |
+| QualifierRoom | `qualifier_rooms` | `id` (string) | Qualifier stage lobbies |
+| Round | `rounds` | `id` (int) | Tournament stages and rules |
+| User | `users` | `id` (int) | Registered users |
+| OsuUser | `osu_user` | `id` (int) | osu! profile cache |
+| Player | `players` | `id` (int) | Tournament participants |
+| RefereeInfo | `referees` | `id` (int) | Referee accounts |
+| ScoreResults | N/A | `id` (int) | Match scores |
+
+## Enumerations
+
+The system uses several enums for type safety:
+
+### TeamColor
+```csharp
+public enum TeamColor {
+    TeamBlue,
+    TeamRed,
+    None  // For initialization or neutral states
+}
+```
+
+### BansType
+```csharp
+public enum BansType {
+    SpanishShowdown = 0,  // Standard snake draft or fixed order
+    Other = 1
+}
+```
+
+### MatchType
+```csharp
+public enum MatchType {
+    EliminationStage = 0,
+    QualifiersStage = 1
+}
+```
+
+## Nested Types
+
+### RoundBeatmap
+Defines a beatmap in a round's map pool:
+```csharp
+public class RoundBeatmap {
+    public int BeatmapID { get; set; }
+    public string Slot { get; set; }  // e.g., "NM1", "HD2", "DT3"
+}
+```
+
+### RoundChoice
+Records a pick or ban action during a match:
+```csharp
+public class RoundChoice {
+    public string Slot { get; set; }
+    public TeamColor TeamColor { get; set; }
+    public TeamColor? Winner { get; set; }
+}
+```

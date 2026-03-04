@@ -1,0 +1,358 @@
+---
+title: Database Setup
+description: Install and configure PostgreSQL for SS-IMS
+---
+
+## Overview
+
+SS-IMS uses PostgreSQL (v13+) as its primary data store for all tournament data including players, teams, matches, scores, and referee information. The application uses Entity Framework Core with a database-first approach.
+
+## PostgreSQL Installation
+
+### Linux (Ubuntu/Debian)
+
+<Steps>
+  <Step title="Install PostgreSQL">
+    ```bash
+    sudo apt update
+    sudo apt install postgresql postgresql-contrib
+    ```
+  </Step>
+  
+  <Step title="Start PostgreSQL service">
+    ```bash
+    sudo systemctl start postgresql
+    sudo systemctl enable postgresql
+    ```
+  </Step>
+  
+  <Step title="Verify installation">
+    ```bash
+    sudo systemctl status postgresql
+    ```
+  </Step>
+</Steps>
+
+### macOS
+
+<Steps>
+  <Step title="Install using Homebrew">
+    ```bash
+    brew install postgresql@15
+    ```
+  </Step>
+  
+  <Step title="Start PostgreSQL">
+    ```bash
+    brew services start postgresql@15
+    ```
+  </Step>
+</Steps>
+
+### Windows
+
+Download and run the [PostgreSQL installer](https://www.postgresql.org/download/windows/) from the official website. The installer includes pgAdmin 4 for database management.
+
+### Docker
+
+```bash
+docker run --name ss-postgres \
+  -e POSTGRES_USER=ss \
+  -e POSTGRES_PASSWORD=ss \
+  -e POSTGRES_DB=ss26db \
+  -p 5432:5432 \
+  -d postgres:15
+```
+
+## Database Configuration
+
+### Create Database and User
+
+<Steps>
+  <Step title="Access PostgreSQL as superuser">
+    ```bash
+    sudo -u postgres psql
+    ```
+  </Step>
+  
+  <Step title="Create database user">
+    ```sql
+    CREATE USER ss WITH PASSWORD 'your_secure_password';
+    ```
+  </Step>
+  
+  <Step title="Create database">
+    ```sql
+    CREATE DATABASE ss26db OWNER ss;
+    ```
+  </Step>
+  
+  <Step title="Grant privileges">
+    ```sql
+    GRANT ALL PRIVILEGES ON DATABASE ss26db TO ss;
+    ```
+  </Step>
+  
+  <Step title="Exit psql">
+    ```sql
+    \q
+    ```
+  </Step>
+</Steps>
+
+## Schema Application
+
+SS-IMS uses a database-first approach with tables excluded from Entity Framework migrations. The schema must be applied manually.
+
+### Download Schema
+
+The official database schema is maintained as a Gist:
+
+**Schema URL:** https://gist.github.com/Angarn/ddd9cf693aaeeb9407cc46b750fce3e5
+
+<Steps>
+  <Step title="Download the schema file">
+    ```bash
+    curl -o schema.sql https://gist.githubusercontent.com/Angarn/ddd9cf693aaeeb9407cc46b750fce3e5/raw/
+    ```
+  </Step>
+  
+  <Step title="Apply the schema">
+    ```bash
+    psql -U ss -d ss26db -f schema.sql
+    ```
+    
+    Or if using `sudo`:
+    
+    ```bash
+    sudo -u postgres psql -d ss26db -f schema.sql
+    ```
+  </Step>
+  
+  <Step title="Verify tables were created">
+    ```bash
+    psql -U ss -d ss26db -c "\dt"
+    ```
+    
+    You should see the following tables:
+    - `match_rooms`
+    - `qualifier_rooms`
+    - `players`
+    - `users`
+    - `osu_users`
+    - `rounds`
+    - `scores`
+    - `referees`
+  </Step>
+</Steps>
+
+<Warning>
+  The application does **not** automatically create tables. You must apply the schema manually before running the application for the first time.
+</Warning>
+
+## Database Initialization
+
+### Using Adminer
+
+Adminer is recommended for populating initial tournament data such as rounds, map pools, and players.
+
+<Steps>
+  <Step title="Install Adminer">
+    Download Adminer (single PHP file):
+    
+    ```bash
+    wget https://www.adminer.org/latest.php -O adminer.php
+    ```
+    
+    Or use Docker:
+    
+    ```bash
+    docker run -p 8080:8080 -d adminer
+    ```
+  </Step>
+  
+  <Step title="Access Adminer">
+    Navigate to:
+    - Standalone: `http://localhost/adminer.php`
+    - Docker: `http://localhost:8080`
+  </Step>
+  
+  <Step title="Login to database">
+    - System: **PostgreSQL**
+    - Server: `localhost` (or your database host)
+    - Username: `ss`
+    - Password: (your password)
+    - Database: `ss26db`
+  </Step>
+  
+  <Step title="Populate initial data">
+    Use the SQL query editor or table interface to insert:
+    - Tournament rounds and their configurations
+    - Map pools for each round (stored as JSON in `map_pool` column)
+    - Player registrations
+    - Referee accounts
+  </Step>
+</Steps>
+
+### Entity Framework Migrations
+
+<Warning>
+  SS-IMS explicitly excludes tables from Entity Framework migrations using `ExcludeFromMigrations()` in the `ModelsContext.cs` file. **Do not use EF migrations** for schema management.
+</Warning>
+
+The application uses Entity Framework for:
+- Data access and querying
+- Object-relational mapping
+- Change tracking
+
+But **not** for:
+- Schema creation
+- Schema migrations
+- Table modifications
+
+## Connection Verification
+
+Test your database connection:
+
+<CodeGroup>
+
+```bash Command Line
+psql -U ss -d ss26db -h localhost -c "SELECT version();"
+```
+
+```bash .NET Application
+dotnet run
+```
+
+</CodeGroup>
+
+The application logs database queries to the console when `EnableSensitiveDataLogging()` is enabled in `ModelsContext.cs`.
+
+## Backup and Maintenance
+
+### Automated Backups
+
+<Steps>
+  <Step title="Create backup script">
+    ```bash backup.sh
+    #!/bin/bash
+    BACKUP_DIR="/var/backups/postgresql"
+    TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+    
+    pg_dump -U ss -d ss26db > "$BACKUP_DIR/ss26db_$TIMESTAMP.sql"
+    
+    # Keep only last 7 days of backups
+    find $BACKUP_DIR -name "ss26db_*.sql" -mtime +7 -delete
+    ```
+  </Step>
+  
+  <Step title="Make script executable">
+    ```bash
+    chmod +x backup.sh
+    ```
+  </Step>
+  
+  <Step title="Schedule with cron">
+    ```bash
+    crontab -e
+    ```
+    
+    Add daily backup at 2 AM:
+    ```
+    0 2 * * * /path/to/backup.sh
+    ```
+  </Step>
+</Steps>
+
+### Manual Backup
+
+```bash
+pg_dump -U ss -d ss26db > ss26db_backup.sql
+```
+
+### Restore from Backup
+
+```bash
+psql -U ss -d ss26db < ss26db_backup.sql
+```
+
+## Performance Recommendations
+
+<Warning>
+  For production deployments:
+  
+  - **Disable sensitive data logging** - Remove `EnableSensitiveDataLogging()` from `ModelsContext.cs`
+  - **Configure connection pooling** - PostgreSQL handles this by default, but tune `max_connections` in `postgresql.conf`
+  - **Enable query logging** - Only for troubleshooting, disable in production
+  - **Regular VACUUM** - Run `VACUUM ANALYZE` periodically to maintain performance
+</Warning>
+
+### Optimize PostgreSQL Configuration
+
+Edit `/etc/postgresql/[version]/main/postgresql.conf`:
+
+```conf
+shared_buffers = 256MB          # 25% of system RAM
+effective_cache_size = 1GB      # 50-75% of system RAM
+maintenance_work_mem = 64MB
+work_mem = 16MB
+```
+
+Restart PostgreSQL after changes:
+
+```bash
+sudo systemctl restart postgresql
+```
+
+## Troubleshooting
+
+### Connection Refused
+
+<Steps>
+  <Step title="Check PostgreSQL is running">
+    ```bash
+    sudo systemctl status postgresql
+    ```
+  </Step>
+  
+  <Step title="Verify PostgreSQL is listening">
+    ```bash
+    sudo netstat -plnt | grep 5432
+    ```
+  </Step>
+  
+  <Step title="Check pg_hba.conf permissions">
+    Edit `/etc/postgresql/[version]/main/pg_hba.conf` and ensure:
+    ```
+    host    all             all             127.0.0.1/32            md5
+    ```
+  </Step>
+</Steps>
+
+### Authentication Failed
+
+Verify username and password:
+
+```bash
+psql -U ss -d ss26db -h localhost
+```
+
+If this fails, reset the password:
+
+```bash
+sudo -u postgres psql
+```
+
+```sql
+ALTER USER ss WITH PASSWORD 'new_password';
+```
+
+### Tables Not Found
+
+Ensure you applied the schema:
+
+```bash
+psql -U ss -d ss26db -c "\dt"
+```
+
+If no tables appear, re-apply the schema from the Gist.

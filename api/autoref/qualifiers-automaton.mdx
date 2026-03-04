@@ -1,0 +1,345 @@
+---
+title: Qualifiers Stage Automaton
+description: Automated referee for qualifier lobbies with linear map pool progression
+---
+
+## Overview
+
+`AutoRefQualifiersStage` handles the automated refereeing logic for Qualifier Lobbies. It manages a linear flow of maps with no picks/bans, cycling through the entire map pool sequentially.
+
+**Namespace:** `ss.Internal.Management.Server.AutoRef`
+
+## Class Definition
+
+```csharp
+public partial class AutoRefQualifiersStage : IAutoRef
+```
+
+## State Machine
+
+### State Enum
+
+```csharp
+public enum MatchState
+{
+    Idle,
+    WaitingForStart,
+    Playing,
+    MatchFinished,
+    MatchOnHold
+}
+```
+
+### State Descriptions
+
+| State | Description |
+|-------|-------------|
+| `Idle` | Cooldown/loading state between maps |
+| `WaitingForStart` | Map loaded, timer active, waiting for players to ready up |
+| `Playing` | Map in progress, waiting for completion |
+| `MatchFinished` | All maps in the pool have been played |
+| `MatchOnHold` | Panic mode - automation paused |
+
+### State Transition Diagram
+
+![Qualifiers State Machine](https://ssconexion.github.io/ss-integrated-management-server/dot_inline_dotgraph_2_org.svg)
+
+## Key Methods
+
+### StartAsync()
+
+Initializes the qualifier room and connects to Bancho.
+
+```csharp
+public async Task StartAsync()
+```
+
+**Behavior:**
+1. Loads `QualifierRoom` from database by `matchId`
+2. Validates referee credentials
+3. Loads round configuration and map pool
+4. Retrieves list of players assigned to this room
+5. Connects to Bancho IRC
+6. Creates tournament lobby
+
+### StopAsync()
+
+Saves match state and closes the lobby.
+
+```csharp
+public async Task StopAsync()
+```
+
+**Persisted Data:**
+- `MpLinkId`: osu! match ID for score tracking
+
+### HandleIrcMessage()
+
+Core event loop that drives the state machine.
+
+```csharp
+internal async Task HandleIrcMessage(IIrcMessage msg)
+```
+
+**Responsibilities:**
+1. Parse IRC messages from BanchoBot
+2. Detect lobby creation and extract MP link ID
+3. Handle `!panic` emergency protocol
+4. Detect match completion
+5. Process admin commands (prefix: `>`)
+6. Drive state transitions via `TryStateChange()`
+
+### ExecuteAdminCommand()
+
+Processes referee commands.
+
+```csharp
+private async Task ExecuteAdminCommand(string sender, string[] args)
+```
+
+**Available Commands:**
+
+| Command | Syntax | Description |
+|---------|--------|-------------|
+| `>finish` | `>finish` | Closes the lobby |
+| `>invite` | `>invite` | Invites all assigned players to the lobby |
+| `>setmap` | `>setmap [slot]` | Manually sets a map (requires Idle state) |
+| `>start` | `>start` | Engages automation and starts qualifier flow |
+| `>stop` | `>stop` | Stops automation |
+
+### StartQualifiersFlow()
+
+Initializes the qualifier lifecycle.
+
+```csharp
+private async Task StartQualifiersFlow()
+```
+
+**Behavior:**
+1. Resets `currentMapIndex` to 0
+2. Sets state to `Idle`
+3. Calls `PrepareNextQualifierMap()` to load first map
+
+### PrepareNextQualifierMap()
+
+Iterates to the next map in the pool and prepares it for play.
+
+```csharp
+private async Task PrepareNextQualifierMap()
+```
+
+**Logic:**
+```csharp
+if (currentMapIndex >= currentMatch.Round.MapPool.Count)
+{
+    await SendMessageBothWays(Strings.QualifiersOver);
+    currentState = MatchState.MatchFinished;
+    return;
+}
+
+var beatmap = currentMatch.Round.MapPool[currentMapIndex];
+await SendMessageBothWays($"!mp map {beatmap.BeatmapID}");
+await SendMessageBothWays($"!mp mods {beatmap.Slot[..2]} NF");
+await SendMessageBothWays("!mp timer 120");
+
+currentState = MatchState.WaitingForStart;
+```
+
+**Flow:**
+1. Checks if all maps have been played
+2. If finished, transitions to `MatchFinished` state
+3. Otherwise, loads next map by `BeatmapID`
+4. Applies mods based on slot prefix (e.g., `NM`, `HD`, `HR`)
+5. Adds `NF` (No Fail) mod
+6. Starts 120-second ready timer
+7. Transitions to `WaitingForStart`
+
+### TryStateChange()
+
+The state machine brain - evaluates Bancho messages and transitions states.
+
+```csharp
+private async Task TryStateChange(string banchoMsg)
+```
+
+**State Logic:**
+
+#### Idle State
+```csharp
+case MatchState.Idle:
+    return; // No transitions from idle except via admin commands
+```
+
+#### WaitingForStart State
+```csharp
+case MatchState.WaitingForStart:
+{
+    if (banchoMsg.Contains("All players are ready") || 
+        banchoMsg.Contains("Countdown finished"))
+    {
+        await SendMessageBothWays("!mp start 10");
+        currentState = MatchState.Playing;
+    }
+    break;
+}
+```
+
+#### Playing State
+```csharp
+case MatchState.Playing:
+{
+    if (banchoMsg.Contains("The match has finished"))
+    {
+        currentMapIndex++;
+        currentState = MatchState.Idle;
+        
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(10000); // 10-second cooldown
+            await PrepareNextQualifierMap();
+        });
+    }
+    break;
+}
+```
+
+## Map Pool Iteration
+
+The qualifier flow is fully linear:
+
+1. **Start**: `>start` command sets `currentMapIndex = 0`
+2. **Load Map**: `PrepareNextQualifierMap()` loads map at current index
+3. **Play Map**: Players ready up, timer expires, or all ready → map starts
+4. **Complete Map**: Match finishes → increment `currentMapIndex`
+5. **Cooldown**: 10-second delay before loading next map
+6. **Repeat**: Go to step 2 until all maps are played
+7. **Finish**: When `currentMapIndex >= MapPool.Count`, transitions to `MatchFinished`
+
+## Timer Management
+
+Qualifiers use different timers than elimination matches:
+
+| Event | Timer Duration | Command |
+|-------|----------------|----------|
+| Map ready phase | 120 seconds | `!mp timer 120` |
+| Match start delay | 10 seconds | `!mp start 10` |
+| Map cooldown | 10 seconds | `Task.Delay(10000)` |
+| Panic recovery | 10 seconds | `!mp timer 10` |
+
+## Panic Protocol
+
+Identical to elimination matches:
+
+**Trigger:** Anyone types `!panic`
+```csharp
+if (content.Contains("!panic"))
+{
+    currentState = MatchState.MatchOnHold;
+    await SendMessageBothWays("!mp aborttimer");
+    await SendMessageBothWays($"<@&{REFEREE_ROLE_ID}> PANIC by {senderNick}");
+}
+```
+
+**Recovery:** Referee types `>panic_over`
+```csharp
+if (content.Contains(">panic_over") && senderNick == referee)
+{
+    await SendMessageBothWays(Strings.BackToAuto);
+    currentState = MatchState.WaitingForStart;
+    await SendMessageBothWays("!mp timer 10");
+}
+```
+
+## Player Invitations
+
+The `>invite` command iterates through all players assigned to the room:
+
+```csharp
+case "invite":
+    foreach (var osuId in usersInRoom)
+    {
+        await SendMessageBothWays($"!mp invite #{osuId}");
+        await Task.Delay(500);
+    }
+    break;
+```
+
+**Players List:**
+- Loaded from database during `StartAsync()`
+- Query: `Players.Where(p => p.QualifierRoomId == matchId).Select(p => p.User.OsuID)`
+- Stored in `List<int> usersInRoom`
+
+## Lobby Settings
+
+Qualifiers use Head-to-Head mode:
+
+```csharp
+private async Task InitializeLobbySettings()
+{
+    // TeamMode=0 (Head2Head), WinCondition=3 (ScoreV2), Slots=16
+    await client.SendPrivateMessageAsync(lobbyChannelName, "!mp set 0 3 16");
+    await client.SendPrivateMessageAsync(lobbyChannelName, 
+        "!mp invite " + currentMatch.Referee.DisplayName.Replace(' ', '_'));
+    await SendMessageBothWays($"Join this match via an IRC app with this command: \n- `/join {lobbyChannelName}`");
+}
+```
+
+**Settings:**
+- **Team Mode**: 0 (Head-to-Head)
+- **Win Condition**: 3 (ScoreV2)
+- **Slots**: 16 (allows multiple players simultaneously)
+
+## Cooldown System
+
+After each map, a 10-second cooldown prevents immediate transitions:
+
+```csharp
+_ = Task.Run(async () =>
+{
+    await Task.Delay(10000);
+    await PrepareNextQualifierMap();
+});
+```
+
+**Purpose:**
+- Gives players time to review scores
+- Prevents spamming Bancho with rapid map changes
+- Allows for brief discussions between maps
+
+## Internal Fields
+
+```csharp
+internal Models.QualifierRoom? currentMatch;
+private readonly string matchId;
+private readonly string refDisplayName;
+internal IBanchoClient? client;
+internal string? lobbyChannelName;
+internal bool joined;
+private bool stoppedPreviously;
+private int currentMapIndex;
+internal MatchState currentState;
+internal MatchState previousState;
+private int mpLinkId;
+private List<int> usersInRoom = new();
+private TaskCompletionSource<string>? chatResponseTcs;
+private readonly Action<string, string> msgCallback;
+```
+
+## Differences from Elimination Automaton
+
+| Feature | Qualifiers | Elimination |
+|---------|------------|-------------|
+| **Team Mode** | Head-to-Head (0) | TeamVs (2) |
+| **Map Selection** | Linear (full pool) | Pick/Ban phases |
+| **Player Count** | Multiple (1-16) | Two teams |
+| **State Complexity** | Simple (4 states) | Complex (13 states) |
+| **Timeout System** | None | Per-team tactical timeouts |
+| **Win Condition** | Complete all maps | Best-of-N |
+| **Map Order** | Sequential | Player-chosen |
+| **Timer Duration** | 120 seconds | 90 seconds |
+
+## Related Documentation
+
+- [IAutoRef Interface](/api/autoref/interface)
+- [State Machines](/api/autoref/state-machines)
+- [Elimination Automaton](/api/autoref/elimination-automaton)
