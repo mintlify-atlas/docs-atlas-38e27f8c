@@ -1,0 +1,122 @@
+{
+  "projectType": "saas",
+  "projectName": "SS Integrated Management Server",
+  "projectDescription": "Automated tournament management system for Spanish Showdown osu! tournaments with Discord integration and autonomous referee capabilities.",
+  "theme": "aspen",
+  "primaryColor": "#ff66aa",
+  "lightColor": null,
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/architecture",
+              "concepts/database-schema",
+              "concepts/automation-overview"
+            ]
+          },
+          {
+            "group": "Match Management",
+            "pages": [
+              "matches/qualifiers",
+              "matches/elimination-stage",
+              "matches/panic-protocol"
+            ]
+          },
+          {
+            "group": "Discord Commands",
+            "pages": [
+              "commands/referee-commands",
+              "commands/scheduling-commands",
+              "commands/scoring-commands",
+              "commands/management-commands"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/environment-setup",
+              "deployment/database-setup",
+              "deployment/docker-deployment"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Database Models",
+            "pages": [
+              "api/models/overview",
+              "api/models/match-room",
+              "api/models/qualifier-room",
+              "api/models/round",
+              "api/models/user-player",
+              "api/models/referee",
+              "api/models/scores"
+            ]
+          },
+          {
+            "group": "AutoRef System",
+            "pages": [
+              "api/autoref/interface",
+              "api/autoref/elimination-automaton",
+              "api/autoref/qualifiers-automaton",
+              "api/autoref/state-machines"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Automated referee system for qualifiers and elimination stages",
+    "Discord bot integration with slash commands",
+    "PostgreSQL-backed tournament data management",
+    "State machine-based match flow automation",
+    "Bancho IRC integration for osu! lobby control",
+    "Real-time match logging and Discord thread mirroring",
+    "Panic protocol for manual referee intervention",
+    "Automated scheduling with player availability matching"
+  ],
+  "publicApiSurface": [
+    "/startref - Initialize automated match referee",
+    "/endref - Terminate match and save results",
+    "/linkirc - Link referee IRC credentials",
+    "/assignref - Assign referee to match",
+    "/creatematchup - Create head-to-head match",
+    "/reschedulematchup - Reschedule existing match",
+    "/removematchup - Cancel match",
+    "/createqualifierslobby - Schedule qualifier room",
+    "/removequalifiersroom - Cancel qualifier room",
+    "/matchups - Display scheduled matches",
+    "/stats - Show tournament standings",
+    "/importscores - Import match scores from osu! API",
+    ">start - Engage automation in match lobby",
+    ">stop - Stop automation and return manual control",
+    ">panic / >panic_over - Emergency pause/resume",
+    ">invite - Invite players to lobby",
+    ">setmap - Set specific map in lobby",
+    "MatchRoom - Head-to-head match entity",
+    "QualifierRoom - Qualifier lobby entity",
+    "Round - Tournament stage configuration",
+    "User - Player/team entity",
+    "RefereeInfo - Referee credentials",
+    "ScoreResults - Match score entity",
+    "AutoRefEliminationStage - Elimination match automaton",
+    "AutoRefQualifiersStage - Qualifier match automaton"
+  ]
+}
